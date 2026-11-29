@@ -15,7 +15,8 @@ import {
     CircularProgress,
     Alert,
     Divider,
-    Chip
+    Chip,
+    TextField
 } from "@mui/material";
 import {
     BarChart,
@@ -73,6 +74,57 @@ const startOfMonth = () => { const d = new Date(); d.setDate(1); d.setHours(0,0,
 const startOfYear  = () => { const d = new Date(); d.setMonth(0,1); d.setHours(0,0,0,0); return d.getTime(); };
 
 const fmtCurrency = (n: number) => `$${n.toFixed(2)}`;
+
+// "YYYY-MM-DD" in local time (the format <input type="date"> uses)
+const toDateInput = (ts: number) => {
+    const d = new Date(ts);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+const parseDateInput = (s: string): number | null => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : null;
+};
+const fmtDate = (s: string) => {
+    const ts = parseDateInput(s);
+    return ts === null ? "?" : new Date(ts).toLocaleDateString("default", {month: "short", day: "numeric", year: "numeric"});
+};
+
+// ─── Date range selection ─────────────────────────────────────────────────────
+
+type RangePreset = "day" | "week" | "month" | "year" | "all" | "custom";
+type DateRange = {preset: RangePreset; from: string; to: string};
+
+const PRESET_LABELS: Record<RangePreset, string> = {
+    day: "Today", week: "This Week", month: "This Month", year: "This Year", all: "All Time", custom: "Custom"
+};
+
+const defaultRange = (preset: RangePreset): DateRange => ({
+    preset, from: toDateInput(startOfMonth()), to: toDateInput(Date.now())
+});
+
+/** Resolves a range to [fromTs, toTs). Both custom dates are inclusive. */
+function resolveRange(r: DateRange): {fromTs: number; toTs: number; valid: boolean} {
+    switch (r.preset) {
+        case "day":   return {fromTs: startOfToday(), toTs: Infinity, valid: true};
+        case "week":  return {fromTs: startOfWeek(),  toTs: Infinity, valid: true};
+        case "month": return {fromTs: startOfMonth(), toTs: Infinity, valid: true};
+        case "year":  return {fromTs: startOfYear(),  toTs: Infinity, valid: true};
+        case "all":   return {fromTs: 0,              toTs: Infinity, valid: true};
+        case "custom": {
+            const from = parseDateInput(r.from);
+            const to = parseDateInput(r.to);
+            if (from === null || to === null || from > to) return {fromTs: 0, toTs: 0, valid: false};
+            const end = new Date(to); end.setDate(end.getDate() + 1); // include the whole "to" day
+            return {fromTs: from, toTs: end.getTime(), valid: true};
+        }
+    }
+}
+
+const rangeLabel = (r: DateRange) =>
+    r.preset === "custom" ? `${fmtDate(r.from)} – ${fmtDate(r.to)}` : PRESET_LABELS[r.preset];
+
+const inRange = (ts: number | undefined, {fromTs, toTs}: {fromTs: number; toTs: number}) =>
+    (ts ?? 0) >= fromTs && (ts ?? 0) < toTs;
 
 function monthKey(ts: number) {
     const d = new Date(ts);
@@ -149,8 +201,8 @@ export default function StatsPage() {
         queryFn: getTrips
     });
 
-    const [leaderRange, setLeaderRange] = useState<"month" | "year" | "all">("month");
-    const [range, setRange]             = useState<"day" | "week" | "month">("day");
+    const [leaderRange, setLeaderRange] = useState<DateRange>(() => defaultRange("month"));
+    const [range, setRange]             = useState<DateRange>(() => defaultRange("day"));
     const [chartWindow, setChartWindow] = useState<6 | 12>(12);
 
     const statsEligible = useMemo(
@@ -159,13 +211,8 @@ export default function StatsPage() {
     );
 
     // ── Date range for income box ─────────────────────────────────────────────
-    const fromTs = useMemo((): number => {
-        switch (range) { case "day": return startOfToday(); case "week": return startOfWeek(); case "month": return startOfMonth(); }
-    }, [range]);
-
-    const leaderFromTs = useMemo(() => {
-        switch (leaderRange) { case "month": return startOfMonth(); case "year": return startOfYear(); case "all": return 0; }
-    }, [leaderRange]);
+    const incomeBounds = useMemo(() => resolveRange(range), [range]);
+    const leaderBounds = useMemo(() => resolveRange(leaderRange), [leaderRange]);
 
     // ── KPIs ──────────────────────────────────────────────────────────────────
     const activeCount = useMemo(
@@ -238,7 +285,7 @@ export default function StatsPage() {
         const byId = new Map<string, LeaderRow>();
         const nameByMemberId = new Map<string, string>(statsEligible.map((m) => [m._id, m.name]));
         for (const m of statsEligible) {
-            if ((m.join_datetime ?? 0) < leaderFromTs) continue;
+            if (!inRange(m.join_datetime, leaderBounds)) continue;
             if (!m.signed_up_by) continue;
             const name = nameByMemberId.get(m.signed_up_by) || "Unknown";
             let row = byId.get(m.signed_up_by);
@@ -247,7 +294,7 @@ export default function StatsPage() {
             row.total++;
         }
         return Array.from(byId.values()).sort((a, b) => b.total - a.total).slice(0, 5);
-    }, [statsEligible, leaderFromTs]);
+    }, [statsEligible, leaderBounds]);
 
     const tripLeaderboards = useMemo(() => {
         const staffNameById = new Map(staffData.map((s) => [s._id, s.memberDetails?.name || s.member_id]));
@@ -255,7 +302,7 @@ export default function StatsPage() {
         (["day", "overnight"] as TripType[]).forEach((tripType) => {
             const counts = new Map<string, {name: string; total: number}>();
             (tripsData || []).forEach((trip) => {
-                if ((trip.trip_date || 0) < leaderFromTs) return;
+                if (!inRange(trip.trip_date, leaderBounds)) return;
                 if (getTripType(trip) !== tripType) return;
                 (trip.staff_participants || []).forEach((p) => {
                     const name = p.staffDetails?.memberDetails?.name || staffNameById.get(p.staff_id) || p.staff_id;
@@ -267,10 +314,10 @@ export default function StatsPage() {
             result[tripType] = Array.from(counts.values()).sort((a, b) => b.total - a.total).slice(0, 5);
         });
         return result;
-    }, [leaderFromTs, staffData, tripsData]);
+    }, [leaderBounds, staffData, tripsData]);
 
     // ── Income summary ────────────────────────────────────────────────────────
-    const filtered = useMemo(() => statsEligible.filter((m) => (m.join_datetime ?? 0) >= fromTs), [statsEligible, fromTs]);
+    const filtered = useMemo(() => statsEligible.filter((m) => inRange(m.join_datetime, incomeBounds)), [statsEligible, incomeBounds]);
     const totals = useMemo(() => {
         let newCount=0, renewCount=0, newSum=0, renewSum=0;
         for (const m of filtered) {
@@ -280,7 +327,7 @@ export default function StatsPage() {
         return {total: newSum+renewSum, new: {count: newCount, sum: newSum}, renew: {count: renewCount, sum: renewSum}};
     }, [filtered]);
 
-    const periodLabel = range === "day" ? "Today" : range === "week" ? "This Week" : "This Month";
+    const periodLabel = rangeLabel(range);
 
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -295,6 +342,31 @@ export default function StatsPage() {
             {options.map((o) => <ToggleButton key={o.value} value={o.value}>{o.label}</ToggleButton>)}
         </ToggleButtonGroup>
     );
+
+    const rangeControl = (value: DateRange, onChange: (r: DateRange) => void, presets: RangePreset[]) => {
+        const bounds = resolveRange(value);
+        const dateSx = {width: 150, "& .MuiInputBase-input": {fontSize: "0.8rem", py: 0.75}};
+        return (
+            <div className="flex flex-col items-end gap-2">
+                {periodToggle(value.preset, (p: RangePreset) => onChange({...value, preset: p}),
+                    [...presets, "custom" as RangePreset].map((p) => ({value: p, label: PRESET_LABELS[p]})))}
+                {value.preset === "custom" && (
+                    <div className="flex items-start gap-2 flex-wrap justify-end">
+                        <TextField type="date" size="small" label="From" value={value.from}
+                            onChange={(e) => onChange({...value, from: e.target.value})}
+                            InputLabelProps={{shrink: true}} inputProps={{max: value.to || undefined}} sx={dateSx} />
+                        <TextField type="date" size="small" label="To" value={value.to}
+                            onChange={(e) => onChange({...value, to: e.target.value})}
+                            InputLabelProps={{shrink: true}} inputProps={{min: value.from || undefined}} sx={dateSx}
+                            error={!bounds.valid}
+                            helperText={!bounds.valid ? "Pick a valid range" : undefined} />
+                    </div>
+                )}
+            </div>
+        );
+    };
+
+    const leaderPresets: RangePreset[] = ["month", "year", "all"];
 
     return (
         <div className="max-w-5xl mx-auto w-full">
@@ -419,11 +491,7 @@ export default function StatsPage() {
             <Card elevation={0} sx={{border: "1px solid #e5e7eb", borderRadius: "16px", mb: 3}}>
                 <CardContent sx={{p: 3}}>
                     {SECTION_HEADER("Trip Leaders by Type",
-                        periodToggle(leaderRange, setLeaderRange, [
-                            {value: "month", label: "This Month"},
-                            {value: "year",  label: "This Year"},
-                            {value: "all",   label: "All Time"}
-                        ])
+                        rangeControl(leaderRange, setLeaderRange, leaderPresets)
                     )}
                     {isTripsLoading && <CircularProgress size={24} sx={{color: "#8b5cf6"}} />}
                     {!isTripsLoading && tripsError && <Alert severity="error">{(tripsError as Error).message}</Alert>}
@@ -464,11 +532,7 @@ export default function StatsPage() {
             <Card elevation={0} sx={{border: "1px solid #e5e7eb", borderRadius: "16px", mb: 3}}>
                 <CardContent sx={{p: 3}}>
                     {SECTION_HEADER("Staff Sign-up Leaderboard",
-                        periodToggle(leaderRange, setLeaderRange, [
-                            {value: "month", label: "This Month"},
-                            {value: "year",  label: "This Year"},
-                            {value: "all",   label: "All Time"}
-                        ])
+                        rangeControl(leaderRange, setLeaderRange, leaderPresets)
                     )}
                     {leaderboard.length === 0 ? (
                         <Typography variant="body2" sx={{color: "#9ca3af"}}>No data for the selected period.</Typography>
@@ -520,11 +584,7 @@ export default function StatsPage() {
             <Card elevation={0} sx={{border: "1px solid #e5e7eb", borderRadius: "16px", mb: 3}}>
                 <CardContent sx={{p: 3}}>
                     {SECTION_HEADER("Income Summary",
-                        periodToggle(range, setRange, [
-                            {value: "day",   label: "Today"},
-                            {value: "week",  label: "This Week"},
-                            {value: "month", label: "This Month"}
-                        ])
+                        rangeControl(range, setRange, ["day", "week", "month", "year"])
                     )}
                     {!isAdmin && (
                         <div className="mb-3 flex items-center gap-2">
