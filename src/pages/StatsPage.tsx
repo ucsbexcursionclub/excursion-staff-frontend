@@ -16,7 +16,8 @@ import {
     Alert,
     Divider,
     Chip,
-    TextField
+    TextField,
+    Button
 } from "@mui/material";
 import {
     BarChart,
@@ -48,6 +49,7 @@ import PeopleIcon from "@mui/icons-material/People";
 import TrendingUpIcon from "@mui/icons-material/TrendingUp";
 import ExploreIcon from "@mui/icons-material/Explore";
 import AttachMoneyIcon from "@mui/icons-material/AttachMoney";
+import DownloadIcon from "@mui/icons-material/Download";
 
 // ─── Pricing ──────────────────────────────────────────────────────────────────
 
@@ -189,6 +191,35 @@ const SECTION_HEADER = (title: string, action?: React.ReactNode) => (
 // ─── Leaderboard types ────────────────────────────────────────────────────────
 
 type LeaderRow = {staffId: string; name: string; newCount: number; renewCount: number; total: number};
+type StaffTripCount = {staffId: string; name: string; day: number; overnight: number};
+
+// ─── CSV export ───────────────────────────────────────────────────────────────
+
+/** Quotes a CSV cell when needed, and neutralises leading =+-@ so spreadsheets don't run it as a formula. */
+const csvCell = (value: string | number): string => {
+    let s = String(value);
+    if (typeof value === "string" && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+const downloadCsv = (csv: string, filename: string) => {
+    // BOM so Excel reads names with accents correctly.
+    const url = URL.createObjectURL(new Blob(["﻿" + csv], {type: "text/csv;charset=utf-8"}));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+};
+
+/** e.g. "2026-09-01_to_2026-11-29", or "this-month_2026-11-29" for presets. */
+const rangeFileLabel = (r: DateRange) => {
+    if (r.preset === "custom") return `${r.from}_to_${r.to}`;
+    if (r.preset === "all") return `all-time_as-of_${toDateInput(Date.now())}`;
+    return `${PRESET_LABELS[r.preset].toLowerCase().replace(/\s+/g, "-")}_${toDateInput(Date.now())}`;
+};
 
 // ─── Main page ────────────────────────────────────────────────────────────────
 
@@ -296,25 +327,50 @@ export default function StatsPage() {
         return Array.from(byId.values()).sort((a, b) => b.total - a.total).slice(0, 5);
     }, [statsEligible, leaderBounds]);
 
-    const tripLeaderboards = useMemo(() => {
-        const staffNameById = new Map(staffData.map((s) => [s._id, s.memberDetails?.name || s.member_id]));
-        const result: Record<TripType, Array<{name: string; total: number}>> = {day: [], overnight: []};
-        (["day", "overnight"] as TripType[]).forEach((tripType) => {
-            const counts = new Map<string, {name: string; total: number}>();
+    // Day/overnight trip counts for every staffer in the leaderboard range.
+    // Current staff with no trips are included (with 0s) so the CSV export covers everyone.
+    const staffTripCounts = useMemo<StaffTripCount[]>(() => {
+        const byId = new Map<string, StaffTripCount>();
+        staffData.forEach((s) => {
+            byId.set(s._id, {staffId: s._id, name: s.memberDetails?.name || s.member_id, day: 0, overnight: 0});
+        });
+        if (leaderBounds.valid) {
             (tripsData || []).forEach((trip) => {
                 if (!inRange(trip.trip_date, leaderBounds)) return;
-                if (getTripType(trip) !== tripType) return;
-                (trip.staff_participants || []).forEach((p) => {
-                    const name = p.staffDetails?.memberDetails?.name || staffNameById.get(p.staff_id) || p.staff_id;
-                    const cur = counts.get(p.staff_id) || {name, total: 0};
-                    cur.total++;
-                    counts.set(p.staff_id, cur);
+                const tripType = getTripType(trip);
+                // Count each staffer once per trip, even if they are listed twice.
+                new Set((trip.staff_participants || []).map((p) => p.staff_id)).forEach((staffId) => {
+                    let row = byId.get(staffId);
+                    if (!row) {
+                        const p = trip.staff_participants!.find((x) => x.staff_id === staffId);
+                        row = {staffId, name: p?.staffDetails?.memberDetails?.name || staffId, day: 0, overnight: 0};
+                        byId.set(staffId, row);
+                    }
+                    row[tripType]++;
                 });
             });
-            result[tripType] = Array.from(counts.values()).sort((a, b) => b.total - a.total).slice(0, 5);
-        });
-        return result;
+        }
+        return Array.from(byId.values());
     }, [leaderBounds, staffData, tripsData]);
+
+    const tripLeaderboards = useMemo(() => {
+        const top = (tripType: TripType) => staffTripCounts
+            .filter((r) => r[tripType] > 0)
+            .map((r) => ({name: r.name, total: r[tripType]}))
+            .sort((a, b) => b.total - a.total)
+            .slice(0, 5);
+        return {day: top("day"), overnight: top("overnight")} as Record<TripType, Array<{name: string; total: number}>>;
+    }, [staffTripCounts]);
+
+    const exportStaffTripsCsv = () => {
+        const rows = [...staffTripCounts].sort((a, b) =>
+            (b.day + b.overnight) - (a.day + a.overnight) || a.name.localeCompare(b.name));
+        const csv = [
+            ["Staff", "Day Trips", "Overnight Trips", "Total Trips"],
+            ...rows.map((r) => [r.name, r.day, r.overnight, r.day + r.overnight])
+        ].map((line) => line.map(csvCell).join(",")).join("\r\n");
+        downloadCsv(csv, `staff-trips_${rangeFileLabel(leaderRange)}.csv`);
+    };
 
     // ── Income summary ────────────────────────────────────────────────────────
     const filtered = useMemo(() => statsEligible.filter((m) => inRange(m.join_datetime, incomeBounds)), [statsEligible, incomeBounds]);
@@ -491,7 +547,15 @@ export default function StatsPage() {
             <Card elevation={0} sx={{border: "1px solid #e5e7eb", borderRadius: "16px", mb: 3}}>
                 <CardContent sx={{p: 3}}>
                     {SECTION_HEADER("Trip Leaders by Type",
-                        rangeControl(leaderRange, setLeaderRange, leaderPresets)
+                        <div className="flex flex-col items-end gap-2">
+                            {rangeControl(leaderRange, setLeaderRange, leaderPresets)}
+                            <Button size="small" variant="outlined" startIcon={<DownloadIcon />}
+                                onClick={exportStaffTripsCsv}
+                                disabled={isTripsLoading || !!tripsError || !leaderBounds.valid}
+                                sx={{textTransform: "none", fontSize: "0.78rem", borderColor: "#c4b5fd", color: "#6d28d9"}}>
+                                Export CSV
+                            </Button>
+                        </div>
                     )}
                     {isTripsLoading && <CircularProgress size={24} sx={{color: "#8b5cf6"}} />}
                     {!isTripsLoading && tripsError && <Alert severity="error">{(tripsError as Error).message}</Alert>}

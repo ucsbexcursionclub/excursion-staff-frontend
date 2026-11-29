@@ -20,6 +20,7 @@ import {TablePaginationProps} from "@mui/material";
 import MuiPagination from "@mui/material/Pagination";
 import {MemberFilterOptions} from "../utils/constants";
 import {useReservations} from "../providers/ReservationProvider";
+import {useLogin} from "../providers/LoginProvider";
 import IconButton from "@mui/material/IconButton";
 import EditIcon from "@mui/icons-material/Edit";
 import FlagIcon from "@mui/icons-material/Flag";
@@ -47,7 +48,10 @@ function Pagination({
 }
 
 function CustomPagination(props: any) {
-    return <GridPagination ActionsComponent={Pagination} {...props} />;
+    const {isAdmin} = useLogin();
+    // Only admins may see the total member count, so non-admins get "1–25" instead of "1–25 of N".
+    const hideTotal = isAdmin ? {} : {labelDisplayedRows: ({from, to}: {from: number; to: number}) => `${from}–${to}`};
+    return <GridPagination ActionsComponent={Pagination} {...hideTotal} {...props} />;
 }
 
 const dateOperators: GridFilterOperator<MemberProps, any, any>[] | undefined = [
