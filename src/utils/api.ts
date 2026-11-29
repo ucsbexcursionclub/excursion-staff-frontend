@@ -382,6 +382,34 @@ export async function markReservationsContacted(
     }
 }
 
+export type OverdueEmailResult = {name: string; email: string; gear_names: string[]};
+export type SendOverdueEmailsResult = {
+    sent: OverdueEmailResult[];
+    failed: (OverdueEmailResult & {error: string})[];
+    skipped_gear_count: number;
+};
+
+// Emails each member with overdue gear among the selected items (one email per member) from
+// gear@excursionclubucsb.org, and sets last contacted on the emailed reservations
+export async function sendOverdueGearEmails(gearIds: string[]): Promise<SendOverdueEmailsResult> {
+    try {
+        const response = await axios.post(
+            `${baseURL}/api/v1/gear/send-overdue-emails`,
+            {ids: gearIds},
+            authConfig()
+        );
+
+        if (response.data && response.data.data) {
+            return response.data.data;
+        } else {
+            throw new Error("Server error while sending overdue emails.");
+        }
+    } catch (error: any) {
+        if (error instanceof SessionExpiredError) throw error;
+        throw new Error(error.response?.data?.error || "Failed to send overdue emails.");
+    }
+}
+
 export async function updateMember(updatedMember: MemberProps): Promise<MemberProps> {
     const copiedMember = {...updatedMember};
 
