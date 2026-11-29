@@ -70,7 +70,6 @@ function FilterSelect({value, onFilterChange}: FilterSelectProps) {
 
 function AvailibilityView({searchParams}: AvailibilityViewProps) {
     const apiRef = useGridApiContext();
-    const {isAdmin} = useLogin();
 
     const visibleRows = gridFilteredSortedRowEntriesSelector(apiRef);
 
@@ -131,12 +130,10 @@ function AvailibilityView({searchParams}: AvailibilityViewProps) {
                 {" Have Overdue Gear "}
             </Typography>
 
-            {isAdmin && (
-                <Typography className="px-4 py-2 border-solid border-gray-300 rounded-2xl bg-gray-100">
-                    <strong>{totalCount}</strong>
-                    {" Total "}
-                </Typography>
-            )}
+            <Typography className="px-4 py-2 border-solid border-gray-300 rounded-2xl bg-gray-100">
+                <strong>{totalCount}</strong>
+                {" Total "}
+            </Typography>
         </div>
     );
 }
@@ -150,6 +147,7 @@ type GearToolBarProps = {
 };
 
 export default function MembersToolBar({searchParams, selectedFilter, onFilterChange, flaggedOnly, setFlaggedOnly}: GearToolBarProps) {
+    const {isAdmin} = useLogin();
     return (
         <GridToolbarContainer
             sx={{padding: "1rem"}}
@@ -167,9 +165,12 @@ export default function MembersToolBar({searchParams, selectedFilter, onFilterCh
                 </Button>
                 <SelectedCount />
             </div>
-            <div className="flex grow justify-center">
-                <AvailibilityView searchParams={searchParams} />
-            </div>
+            {/* Member counts are admin-only: Active + Expired would reveal the club's total. */}
+            {isAdmin && (
+                <div className="flex grow justify-center">
+                    <AvailibilityView searchParams={searchParams} />
+                </div>
+            )}
         </GridToolbarContainer>
     );
 }
