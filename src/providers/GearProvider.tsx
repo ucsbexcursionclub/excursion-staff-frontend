@@ -7,6 +7,7 @@ import {
     deleteGearItems,
     getGear,
     markReservationsContacted,
+    sendOverdueGearEmails,
     updateGear
 } from "../utils/api";
 import {GearProps, MemberProps, NewGearProps, NotificationProps} from "../utils/types";
@@ -24,6 +25,7 @@ interface GearContextProps {
     handleGearCheckout: (selectedMember: MemberProps, selectedGear: GearProps[]) => Promise<void>;
     handleGearCheckin: (selectedGear: GearProps[]) => Promise<void>;
     handleGearMarkContacted: (selectedGear: GearProps[]) => Promise<void>;
+    handleSendOverdueEmails: (selectedGear: GearProps[]) => Promise<void>;
     handleGearAdd: (newGearData: NewGearProps) => Promise<void>;
     refetchGears: (ids: string[]) => Promise<void>;
     setGearRowSelectionModel: React.Dispatch<React.SetStateAction<GridRowSelectionModel>>;
@@ -225,6 +227,39 @@ const useGearOperations = (
         }
     };
 
+    // Sends one overdue notice per member; the server re-checks what is overdue
+    const handleSendOverdueEmails = async (selectedGear: GearProps[]) => {
+        try {
+            const result = await sendOverdueGearEmails(selectedGear.map((gear) => gear._id));
+            const plural = (count: number) => (count === 1 ? "email" : "emails");
+
+            // Last contacted changed on every reservation that was emailed, so reload the list
+            await refreshGearList();
+            setGearRowSelectionModel([]);
+
+            if (result.failed.length > 0) {
+                addNotification({
+                    message: `Sent ${result.sent.length} ${plural(result.sent.length)}. Failed for: ${result.failed
+                        .map((f) => `${f.name || f.email} (${f.error})`)
+                        .join(", ")}`,
+                    type: "error"
+                });
+            } else if (result.sent.length === 0) {
+                addNotification({message: "None of the selected gear is overdue.", type: "error"});
+            } else {
+                addNotification({
+                    message: `Sent ${result.sent.length} overdue ${plural(result.sent.length)}.`,
+                    type: "success"
+                });
+            }
+        } catch (error: any) {
+            addNotification({
+                message: error.message || "Error sending overdue emails. Try again later.",
+                type: "error"
+            });
+        }
+    };
+
     const refetchGears = async (ids: string[]) => {
         await Promise.all(
             ids.map((id) => {
@@ -260,6 +295,7 @@ const useGearOperations = (
         handleGearCheckout,
         handleGearCheckin,
         handleGearMarkContacted,
+        handleSendOverdueEmails,
         validateRowSelection
     };
 };

@@ -8,6 +8,7 @@ import GearAddDialog from "./GearAddDialog";
 import GearCheckOutDialog from "./GearCheckOutDialog";
 import GearCheckInDialog from "./GearCheckInDialog";
 import GearMarkContactedDialog from "./GearMarkContactedDialog";
+import GearSendOverdueEmailDialog, {isGearOverdue} from "./GearSendOverdueEmailDialog";
 import {useGear} from "../providers/GearProvider";
 import {useSnackbar} from "../providers/SnackBarProvider";
 
@@ -21,6 +22,7 @@ export default function GearNav({setSearchParams}: GearNavProps) {
     const [checkOutDialogOpen, setCheckOutDialogOpen] = useState<boolean>(false);
     const [checkInDialogOpen, setCheckInDialogOpen] = useState<boolean>(false);
     const [markContactedDialogOpen, setMarkContactedDialogOpen] = useState<boolean>(false);
+    const [overdueEmailDialogOpen, setOverdueEmailDialogOpen] = useState<boolean>(false);
     const [searchInput, setSearchInput] = useState("");
 
     const {validateRowSelection, gearRowSelectionModel, retrieveGearItem} = useGear();
@@ -67,6 +69,23 @@ export default function GearNav({setSearchParams}: GearNavProps) {
         setMarkContactedDialogOpen(true);
     };
     const handleCloseMarkContactedDialog = () => setMarkContactedDialogOpen(false);
+
+    const handleOpenOverdueEmailDialog = () => {
+        if (!validateRowSelection()) return;
+
+        const hasOverdueGear = gearRowSelectionModel.some((id) => {
+            const gear = retrieveGearItem(id.toString());
+            return gear && isGearOverdue(gear);
+        });
+
+        if (!hasOverdueGear) {
+            addNotification({message: "None of the selected gear is overdue.", type: "error"});
+            return;
+        }
+
+        setOverdueEmailDialogOpen(true);
+    };
+    const handleCloseOverdueEmailDialog = () => setOverdueEmailDialogOpen(false);
 
     const handleOpenAddDialog = () => setAddDialogOpen(true);
     const handleCloseAddDialog = () => setAddDialogOpen(false);
@@ -191,6 +210,7 @@ export default function GearNav({setSearchParams}: GearNavProps) {
                         {actionBtn("Add Gear", handleOpenAddDialog)}
                         {actionBtn("Remove Gear", handleOpenDeleteDialog)}
                         {actionBtn("Mark Contacted", handleOpenMarkContactedDialog)}
+                        {actionBtn("Send Overdue Email", handleOpenOverdueEmailDialog)}
                         {actionBtn("Copy Emails", () => void handleCopyContacts("email"))}
                         {actionBtn("Copy Phones", () => void handleCopyContacts("phone_number"))}
                     </div>
@@ -204,6 +224,10 @@ export default function GearNav({setSearchParams}: GearNavProps) {
             <GearMarkContactedDialog
                 open={markContactedDialogOpen}
                 onClose={handleCloseMarkContactedDialog}
+            />
+            <GearSendOverdueEmailDialog
+                open={overdueEmailDialogOpen}
+                onClose={handleCloseOverdueEmailDialog}
             />
         </>
     );
